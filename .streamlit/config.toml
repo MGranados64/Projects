@@ -1,0 +1,21 @@
+# Tema de la app. Los colores replican el CSS que app.py inyecta, para que los
+# widgets de Streamlit (selectbox, text_input, tabs) no queden en tema claro
+# sobre el fondo oscuro del CSS.
+#
+# ⚠️ IMPORTANTE — DUPLICADO OBLIGATORIO:
+# Streamlit Community Cloud lee este archivo desde la RAÍZ DEL REPOSITORIO,
+# nunca desde la carpeta de la app, aunque el entrypoint esté en una subcarpeta.
+# Esta copia sirve para el desarrollo local (cuando ejecutas `streamlit run`
+# desde esta carpeta). En el repositorio debe existir además una copia idéntica
+# en `<raíz-del-repo>/.streamlit/config.toml`. Si cambias los colores aquí,
+# cambia también la de la raíz.
+
+[theme]
+base = "dark"
+primaryColor = "#10B981"
+backgroundColor = "#0B0F19"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#F3F4F6"
+
+[browser]
+gatherUsageStats = false

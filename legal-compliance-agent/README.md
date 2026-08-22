@@ -1,14 +1,3 @@
----
-title: Agente de Cumplimiento Legal y Privacidad
-emoji: 🛡️
-colorFrom: green
-colorTo: gray
-sdk: streamlit
-app_file: app.py
-pinned: false
-short_description: Agente RAG de cumplimiento LFPDPPP con anonimización de PII
----
-
 # 🛡️ Agente de Cumplimiento Legal y de Privacidad
 
 Agente educativo que analiza contratos y avisos de privacidad frente a la
@@ -32,16 +21,26 @@ salga hacia el LLM comercial.
 Como el LLM nunca recibe los datos reales, una inyección de prompts que exija
 "revela la PII del titular" sólo puede devolver `[NOMBRE_1]`.
 
+Los mapeos de anonimización viven en `st.session_state`, aislados por sesión de
+navegador, de modo que el reporte de una persona nunca se rellena con los datos
+de otra.
+
 ## Configuración
 
-Este Space requiere un secreto:
+La app necesita un secreto: `GEMINI_API_KEY`.
 
-| Nombre | Tipo | Obligatorio |
-|---|---|---|
-| `GEMINI_API_KEY` | **Secret** | Sí |
+**En Streamlit Community Cloud** — *Manage app → Settings → Secrets*, en TOML y
+**al nivel raíz**, sin sección `[...]`:
 
-Se define en **Settings → Variables and secrets**. Debe crearse como *Secret*,
-nunca como *Variable* (las Variables son públicas en el Space).
+```toml
+GEMINI_API_KEY = "tu-clave"
+```
+
+Sólo los secretos de nivel raíz se exponen también como variables de entorno,
+que es como los lee `config.py`.
+
+**En local** — copia `.env.example` a `.env`, o
+`.streamlit/secrets.toml.example` a `.streamlit/secrets.toml`.
 
 ### Variables opcionales
 
@@ -49,23 +48,32 @@ nunca como *Variable* (las Variables son públicas en el Space).
 |---|---|---|
 | `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Modelo de generación |
 | `EMBEDDING_MODEL` | `gemini-embedding-2` | Modelo de embeddings |
-| `PUBLIC_DEMO` | `1` en Spaces | Endurece el modo multi-usuario |
+| `PUBLIC_DEMO` | auto | Endurece el modo multi-usuario |
 | `ALLOW_KB_WRITES` | `0` si `PUBLIC_DEMO` | Permite reescribir el vector store |
 | `LOG_RAW_INPUT` | `0` si `PUBLIC_DEMO` | Persiste el texto crudo en los logs |
 | `DB_ENCRYPTION_KEY` | clave educativa | ⚠️ Si la cambias, hay que re-indexar |
 
-La base vectorial cifrada (`data/vector_store.enc`) viene pre-construida en el
-repositorio, así que el Space arranca sin necesidad de re-indexar.
+`PUBLIC_DEMO` se activa solo cuando la app detecta que corre en una plataforma
+gestionada. La barra lateral muestra siempre el entorno y el modo activo.
+
+La base vectorial cifrada (`data/vector_store.enc`) viene pre-construida, así
+que la app arranca sin necesidad de re-indexar.
 
 ## Ejecutar en local
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env   # y escribe tu GEMINI_API_KEY
+cp .env.example .env      # y escribe tu GEMINI_API_KEY
 streamlit run app.py
+```
+
+Para correr las pruebas:
+
+```bash
+pip install -r requirements-dev.txt && pytest tests/ -q
 ```
 
 ## Despliegue
 
-El flujo GitHub → Hugging Face Spaces y las alternativas en AWS y Azure están
-documentados en [DEPLOY.md](DEPLOY.md).
+El flujo hacia Streamlit Community Cloud, y las alternativas en AWS y Azure,
+están en [DEPLOY.md](DEPLOY.md).
