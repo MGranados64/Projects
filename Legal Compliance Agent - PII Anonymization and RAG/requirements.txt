@@ -1,0 +1,10 @@
+# Rangos compatibles: el runtime de Hugging Face Spaces / App Service puede
+# traer una versión de Python distinta a la local, y los pines exactos hacen
+# fallar el build si no hay wheel para esa combinación.
+# Para reproducir exactamente el entorno local, usa requirements-lock.txt.
+
+streamlit>=1.40,<2
+numpy>=2.0,<3
+requests>=2.32,<3
+cryptography>=42,<51
+python-dotenv>=1.0,<2
