@@ -1,0 +1,29 @@
+# --- Secretos: nunca subir ---
+.env
+.env.local
+*.key
+*.pem
+
+# --- Datos de ejecución con PII potencial ---
+# El log de escalación puede contener texto de usuarios.
+human_escalations.log
+data/human_escalations.log
+data/*.log
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# --- Streamlit ---
+.streamlit/secrets.toml
+
+# --- Editores / SO ---
+.DS_Store
+.idea/
+.vscode/
+*.swp

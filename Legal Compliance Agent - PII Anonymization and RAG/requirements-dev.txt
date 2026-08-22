@@ -1,0 +1,9 @@
+# Dependencias sólo para desarrollo y pruebas. Hugging Face Spaces no las instala.
+# Uso:  pip install -r requirements.txt -r requirements-dev.txt
+#       pytest tests/ -q
+
+pytest>=8.0,<9
+
+# Nota: tests/test_kb.py ejercita EncryptedVectorStore.save(), que respeta
+# ALLOW_KB_WRITES. Ejecuta la suite sin PUBLIC_DEMO=1 (el valor por defecto en
+# local) o las escrituras quedarán bloqueadas y los tests fallarán.

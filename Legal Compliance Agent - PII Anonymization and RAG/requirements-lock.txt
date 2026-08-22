@@ -1,0 +1,9 @@
+# Versiones exactas verificadas en el entorno de desarrollo (Python 3.12).
+# Úsalo con: pip install -r requirements-lock.txt
+# No es el archivo que lee Hugging Face Spaces (ese es requirements.txt).
+
+streamlit==1.61.1
+numpy==2.5.2
+requests==2.34.2
+cryptography==50.0.0
+python-dotenv==1.2.3
