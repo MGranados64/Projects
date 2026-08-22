@@ -32,6 +32,7 @@ Click on any of the folders below to explore the code, the mathematical foundati
 ### 🤖 Generative AI & Autonomous Agents
 | Project Folder | Description | Tech Stack |
 | :--- | :--- | :--- |
+| **[Legal Compliance Agent](./legal-compliance-agent)**<br>[🚀 **Live Demo**](https://legal-compliance-agent.streamlit.app/) | Privacy-by-design compliance agent for Mexico's LFPDPPP/LGPDPPSO. PII is masked locally before any text reaches the LLM, so a prompt injection demanding the data subject's identity can only return `[NOMBRE_1]`. Legal grounding comes from an AES-256-GCM encrypted vector store. | `Streamlit`, `Gemini`, `RAG` |
 | **[Vegan Agentic AI](./1_Vegan_Agentic_AI)** | A CrewAI multi-agent system powered by Llama 3.1 (Groq API) that converts traditional recipes into vegan alternatives and calculates precise nutritional portions (e.g., 2,512.50 cal/day). | `CrewAI`, `Llama 3`, `Streamlit` |
 | **[Morphosyntactic Labeling](./2_NLP_POS_Tagging)** | NLP pipeline utilizing Hidden Markov Models (HMM) and the Viterbi algorithm to resolve linguistic ambiguities and tag grammatical structures. | `NLP`, `NLTK`, `spaCy` |
 

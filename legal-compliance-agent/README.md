@@ -1,5 +1,16 @@
 # 🛡️ Agente de Cumplimiento Legal y de Privacidad
 
+<p align="center">
+  <a href="https://legal-compliance-agent.streamlit.app/" target="_blank">
+    <img src="https://img.shields.io/badge/Ver%20demo%20en%20vivo-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="Demo en vivo">
+  </a>
+</p>
+
+**▶️ App desplegada: <https://legal-compliance-agent.streamlit.app/>**
+
+> La app hiberna tras 12 horas sin tráfico. Si ves una pantalla de reposo, pulsa
+> el botón para reactivarla; tarda unos 30 segundos en arrancar.
+
 Agente educativo que analiza contratos y avisos de privacidad frente a la
 **LFPDPPP** (sector privado) y la **LGPDPPSO** (sector público) de México,
 aplicando **Privacy by Design**: la PII se enmascara *antes* de que el texto
