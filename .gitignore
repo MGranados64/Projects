@@ -1,0 +1,8 @@
+# Secretos: nunca subir.
+.env
+.streamlit/secrets.toml
+
+# Ruido de Python
+__pycache__/
+*.py[cod]
+.venv/

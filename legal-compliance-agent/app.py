@@ -3,9 +3,12 @@ import sys
 import logging
 import re
 import streamlit as st
-import numpy as np
 
-# Cargar configuración y módulos del proyecto
+# Cargar configuración y módulos del proyecto.
+# [DEPLOY] Esta línea es imprescindible en Streamlit Community Cloud: allí el
+# working directory es la RAÍZ DEL REPOSITORIO, no la carpeta de la app, así que
+# sin añadir este directorio al path los imports hermanos (config, anonymizer…)
+# fallarían con ModuleNotFoundError.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import config
 from gemini_client import GeminiClient
@@ -189,6 +192,12 @@ with st.sidebar:
     st.title("Panel de Control")
     st.markdown("---")
 
+    # [DEPLOY] Mostrar el entorno detectado y el modo de privacidad activo.
+    # Una configuración incorrecta (p. ej. PUBLIC_DEMO sin aplicar en la nube)
+    # es invisible de otro modo, y aquí determina si se persiste PII.
+    modo = "🔒 Demo pública (endurecido)" if config.PUBLIC_DEMO else "🔓 Local (sin restricciones)"
+    st.caption(f"Entorno: **{config.ENV_NAME}**  \nModo: {modo}")
+
     # Validar API Key
     api_configured = config.GEMINI_API_KEY and config.GEMINI_API_KEY != "YOUR_GEMINI_API_KEY_HERE"
     if api_configured:
@@ -196,13 +205,22 @@ with st.sidebar:
     else:
         st.error("🔴 API Key de Gemini: No encontrada")
         # [DEPLOY] El mensaje de ayuda depende de dónde esté corriendo la app.
-        if config.IS_HF_SPACE:
+        if config.IS_STREAMLIT_CLOUD:
+            st.warning(
+                "Añade el secreto en **Manage app → Settings → Secrets**, en formato TOML "
+                "y **al nivel raíz** (no dentro de una sección `[...]`):\n\n"
+                "```toml\nGEMINI_API_KEY = \"tu-clave\"\n```"
+            )
+        elif config.IS_HF_SPACE:
             st.warning(
                 "Añade `GEMINI_API_KEY` en **Settings → Variables and secrets** "
                 "de este Space (como *Secret*, no como *Variable*) y reinícialo."
             )
         else:
-            st.warning("Configura tu GEMINI_API_KEY en el archivo `.env` para desbloquear el RAG y el LLM.")
+            st.warning(
+                "Crea un `.env` en la carpeta de la app (copia `.env.example`) "
+                "con tu `GEMINI_API_KEY`, o un `.streamlit/secrets.toml`."
+            )
 
     # Validar Base de Datos Cifrada
     db_exists = os.path.exists(config.KB_PATH)
