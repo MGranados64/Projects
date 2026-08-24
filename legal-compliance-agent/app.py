@@ -2,6 +2,8 @@ import os
 import sys
 import logging
 import re
+from datetime import datetime, timezone
+
 import streamlit as st
 
 # Cargar configuración y módulos del proyecto.
@@ -16,6 +18,15 @@ from knowledge_base import EncryptedVectorStore
 from compliance_agent import ComplianceAgent
 from arco_tool import ARCOTool
 from eval_suite import ComplianceEvalSuite
+from observability import (
+    InstrumentedGeminiClient,
+    LatencyTracker,
+    construir_reporte_diagnostico,
+    latencia_a_csv,
+    leer_log_escalacion,
+    reporte_a_json,
+    verificar_base_vectorial,
+)
 
 # Desactivar logs detallados de librerías en la consola
 logging.getLogger("requests").setLevel(logging.WARNING)
@@ -170,9 +181,22 @@ def html_format_placeholders(text: str) -> str:
 # que Streamlit aísla por sesión de navegador.
 
 @st.cache_resource
+def get_latency_tracker():
+    """
+    Medidor de latencia compartido por todas las sesiones.
+
+    A diferencia del anonimizador, esto SÍ es seguro compartir: sólo almacena
+    duraciones, nombre de operación y si hubo error — nunca contenido. Y
+    compartirlo es además necesario para que los percentiles tengan una muestra
+    con sentido; con las 2 o 3 llamadas de una sesión, un p75 no informa nada.
+    """
+    return LatencyTracker(maxlen=500)
+
+
+@st.cache_resource
 def get_api_client():
     """Cliente HTTP de Gemini: no guarda estado del usuario, es seguro compartirlo."""
-    return GeminiClient()
+    return InstrumentedGeminiClient(get_latency_tracker())
 
 
 def get_session_agent():
@@ -180,10 +204,25 @@ def get_session_agent():
     if "agent" not in st.session_state:
         st.session_state.db = EncryptedVectorStore()
         st.session_state.agent = ComplianceAgent(get_api_client(), st.session_state.db)
+        st.session_state.eventos = []
     return st.session_state.agent, st.session_state.db
 
 
+@st.cache_resource(show_spinner=False)
+def get_kb_verification():
+    """
+    Verificación del vector store, cacheada entre sesiones.
+
+    El archivo cifrado es estático (y de solo lectura cuando ALLOW_KB_WRITES=0),
+    así que descifrarlo y auditarlo una vez basta. Sin la caché, cada rerun de
+    Streamlit volvería a descifrar 685 KB sólo para pintar la barra lateral.
+    El botón "Re-verificar" de la pestaña de diagnóstico limpia esta caché.
+    """
+    return verificar_base_vectorial(EncryptedVectorStore())
+
+
 client = get_api_client()
+tracker = get_latency_tracker()
 agent, db = get_session_agent()
 
 # --- MENÚ LATERAL (SIDEBAR) ---
@@ -225,7 +264,17 @@ with st.sidebar:
     # Validar Base de Datos Cifrada
     db_exists = os.path.exists(config.KB_PATH)
     if db_exists:
-        st.success("🟢 RAG Vector Store: Cifrado e Inicializado")
+        # [DEPLOY] Mostrar el conteo real de chunks, no sólo que el archivo
+        # exista: un vector store presente pero vacío o corrupto daría un RAG
+        # silenciosamente inservible.
+        verif = get_kb_verification()
+        if verif["descifrado_ok"] and verif["total_chunks"] > 0 and not verif["problemas"]:
+            st.success(f"🟢 RAG Vector Store: {verif['total_chunks']} chunks verificados")
+        elif verif["descifrado_ok"]:
+            st.warning(f"🟡 RAG Vector Store: {verif['total_chunks']} chunks, con avisos")
+        else:
+            st.error("🔴 RAG Vector Store: falló el descifrado")
+        st.caption("Detalle en la pestaña 🩺 Diagnóstico")
     else:
         st.warning("🟡 RAG Vector Store: Falta Inicializar")
 
@@ -295,6 +344,7 @@ tabs = st.tabs([
     "🔍 Analizar Documento",
     "🔑 Base RAG Cifrada",
     "🧪 Suite de Evaluaciones (Evals)",
+    "🩺 Diagnóstico",
     "🎓 Centro Educativo"
 ])
 
@@ -336,8 +386,21 @@ with tabs[0]:
         else:
             with st.spinner("Ejecutando razonamiento Chain-of-Thought..."):
                 # Ejecutar el análisis del agente
+                import time as _time
+                _t0 = _time.perf_counter()
                 try:
                     result = agent.analyze_document(doc_text, selected_option)
+                    # [DEPLOY] Bitácora de sesión: sólo metadatos. Nunca el
+                    # texto del documento ni los mapeos de anonimización, para
+                    # que el reporte exportable pueda compartirse sin filtrar PII.
+                    st.session_state.eventos.append({
+                        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "documento": selected_option,
+                        "caracteres": len(doc_text),
+                        "duracion_total_ms": round((_time.perf_counter() - _t0) * 1000, 2),
+                        "pii_detectada": len(agent.anonymizer.mappings),
+                        "leyes_recuperadas": result["recovered_laws"],
+                    })
                 except Exception as e:
                     # [DEPLOY] En local una excepción se ve en la terminal. En un
                     # contenedor el usuario sólo vería la traza cruda de Streamlit,
@@ -473,9 +536,234 @@ with tabs[2]:
                 st.write("El agente fundamenta sus respuestas exclusivamente en los artículos legales recuperados por el RAG.")
 
 # -------------------------------------------------------------
-# TAB 4: CENTRO EDUCATIVO
+# TAB 4: DIAGNÓSTICO Y OBSERVABILIDAD
 # -------------------------------------------------------------
 with tabs[3]:
+    st.header("Diagnóstico y Observabilidad")
+    st.write(
+        "Herramientas operativas para verificar que el agente no sólo *responde*, "
+        "sino que responde sobre una base íntegra y en un tiempo razonable."
+    )
+
+    # ---------------------------------------------------------
+    # 1. VERIFICACIÓN DE LA BASE VECTORIAL
+    # ---------------------------------------------------------
+    st.subheader("📦 Verificación de la Base Vectorial")
+    st.caption(
+        "Contar chunks no basta: un almacén puede descifrar bien y aun así dar un RAG "
+        "inservible si tiene vectores de norma cero (la similitud de coseno los devuelve "
+        "como 0.0 siempre), dimensiones mezcladas o duplicados que desplazan del top-k a "
+        "artículos que sí aportarían contexto."
+    )
+
+    col_v1, col_v2 = st.columns([3, 1])
+    with col_v2:
+        if st.button("🔄 Re-verificar", use_container_width=True):
+            get_kb_verification.clear()
+            st.rerun()
+
+    verif = get_kb_verification()
+
+    if not verif["existe"]:
+        st.error("No se encontró el archivo del vector store.")
+    elif not verif["descifrado_ok"]:
+        st.error("Falló el descifrado AES-256-GCM.")
+        st.code(verif["error"] or "sin detalle")
+    else:
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Chunks totales", verif["total_chunks"])
+        m2.metric("Fuentes legales", len(verif["por_fuente"]))
+        dims = list(verif["dimensiones"].keys())
+        m3.metric("Dim. embedding", dims[0] if len(dims) == 1 else "mixta")
+        m4.metric("Tamaño cifrado", f"{verif['bytes'] / 1024:.0f} KB")
+
+        st.markdown("**Chunks por fuente legal:**")
+        st.dataframe(
+            [{"Fuente": k, "Chunks": v} for k, v in sorted(verif["por_fuente"].items())],
+            hide_index=True, use_container_width=True
+        )
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Vectores degenerados", verif["vectores_degenerados"])
+        c2.metric("Textos vacíos", verif["textos_vacios"])
+        c3.metric("Chunks duplicados", verif["textos_duplicados"])
+
+        if verif["problemas"]:
+            st.warning("**Hallazgos:**\n\n" + "\n".join(f"- {p}" for p in verif["problemas"]))
+        else:
+            st.success(
+                f"✅ Integridad correcta: {verif['total_chunks']} chunks, dimensión "
+                f"consistente, sin vectores degenerados ni duplicados."
+            )
+
+    st.markdown("---")
+
+    # ---------------------------------------------------------
+    # 2. LATENCIA POR PERCENTILES
+    # ---------------------------------------------------------
+    st.subheader("⏱️ Latencia de la API (percentil 75)")
+    st.caption(
+        "La media esconde la cola. El **p75** responde a *'¿cuánto espera la mayoría "
+        "de la gente?'*, que es lo que decide si la demo se siente usable. Se calcula "
+        "por rango más cercano y **sólo sobre llamadas exitosas**: una petición que "
+        "falló a los 50 ms por un 401 no es latencia rápida, es ruido."
+    )
+
+    resumen = tracker.resumen()
+    global_stats = resumen[0]
+
+    if global_stats["n_ok"] == 0:
+        st.info(
+            "Todavía no hay mediciones. Analiza un documento o lanza el benchmark "
+            "de abajo para poblar la muestra."
+        )
+    else:
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("p50 (mediana)", f"{global_stats['p50']:.0f} ms")
+        p2.metric("**p75**", f"{global_stats['p75']:.0f} ms")
+        p3.metric("p90", f"{global_stats['p90']:.0f} ms")
+        p4.metric("p95", f"{global_stats['p95']:.0f} ms")
+
+        st.markdown("**Desglose por operación:**")
+        st.dataframe(
+            [
+                {
+                    "Operación": r["operacion"],
+                    "Muestras": r["n"],
+                    "Errores": r["n_error"],
+                    "p50 ms": r["p50"], "p75 ms": r["p75"],
+                    "p90 ms": r["p90"], "p95 ms": r["p95"],
+                    "min ms": r["min"], "max ms": r["max"],
+                }
+                for r in resumen
+            ],
+            hide_index=True, use_container_width=True
+        )
+
+        if global_stats["n_ok"] < 4:
+            st.warning(
+                f"Sólo hay {global_stats['n_ok']} muestra(s) exitosa(s). Un p75 sobre "
+                "tan pocos datos es prácticamente el máximo observado: no lo interpretes "
+                "como representativo hasta tener 20 o más."
+            )
+
+    b1, b2 = st.columns([2, 1])
+    with b1:
+        n_bench = st.slider("Llamadas del benchmark", 4, 30, 10,
+                            help="Usa el modelo de embeddings, mucho más barato que el de generación.")
+    with b2:
+        st.write("")
+        lanzar = st.button("📊 Ejecutar benchmark", use_container_width=True, disabled=not api_configured)
+
+    if lanzar:
+        with st.spinner(f"Midiendo {n_bench} llamadas de embedding..."):
+            fallos = 0
+            barra = st.progress(0.0)
+            for i in range(n_bench):
+                try:
+                    client.get_embedding(f"consulta de latencia {i}: datos personales sensibles")
+                except Exception:
+                    fallos += 1
+                barra.progress((i + 1) / n_bench)
+            barra.empty()
+        if fallos:
+            st.warning(f"{fallos} de {n_bench} llamadas fallaron; quedaron registradas como error.")
+        st.rerun()
+
+    if st.button("🧹 Limpiar mediciones"):
+        n = tracker.limpiar()
+        st.toast(f"{n} muestras eliminadas.")
+        st.rerun()
+
+    st.markdown("---")
+
+    # ---------------------------------------------------------
+    # 3. EXPORTACIÓN DE LOGS
+    # ---------------------------------------------------------
+    st.subheader("📤 Exportación de Logs")
+
+    eventos = st.session_state.get("eventos", [])
+    log_texto, log_bytes = leer_log_escalacion()
+    sello = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+    e1, e2, e3 = st.columns(3)
+
+    with e1:
+        st.markdown("**Reporte de diagnóstico**")
+        st.caption("JSON con entorno, integridad del RAG, percentiles y bitácora de sesión.")
+        st.download_button(
+            "⬇️ Descargar JSON",
+            data=reporte_a_json(construir_reporte_diagnostico(db, tracker, eventos)),
+            file_name=f"diagnostico-{sello}.json",
+            mime="application/json",
+            use_container_width=True,
+            key="dl_diag",
+        )
+
+    with e2:
+        st.markdown("**Muestras de latencia**")
+        st.caption("CSV crudo, una fila por llamada, para analizarlo fuera de la app.")
+        st.download_button(
+            "⬇️ Descargar CSV",
+            data=latencia_a_csv(tracker),
+            file_name=f"latencia-{sello}.csv",
+            mime="text/csv",
+            use_container_width=True,
+            disabled=not tracker.muestras(),
+            key="dl_lat",
+        )
+
+    with e3:
+        st.markdown("**Log de escalación humana**")
+        st.caption(f"Tickets de supervisión humana ({log_bytes / 1024:.1f} KB).")
+        st.download_button(
+            "⬇️ Descargar .log",
+            data=log_texto or "(sin escalaciones registradas)",
+            file_name=f"escalaciones-{sello}.log",
+            mime="text/plain",
+            use_container_width=True,
+            disabled=not log_texto,
+            key="dl_esc",
+        )
+
+    # Ser explícito sobre qué contiene cada exportación: el propósito del agente
+    # es no filtrar PII, y un botón de descarga es exactamente por donde se
+    # filtraría si nadie lo pensó.
+    if config.PUBLIC_DEMO:
+        st.info(
+            "🔒 **Qué sale y qué no.** El reporte de diagnóstico y el CSV contienen sólo "
+            "metadatos operativos: nunca el texto de los documentos ni los mapeos de "
+            "anonimización. El log de escalación es de toda la instancia, no sólo de tu "
+            "sesión, pero con `LOG_RAW_INPUT=0` registra únicamente el término detonante "
+            "y la longitud del documento."
+        )
+    else:
+        st.warning(
+            "⚠️ Estás en modo local con `LOG_RAW_INPUT=1`: el log de escalación **sí** "
+            "contiene el texto original de los documentos analizados. Revísalo antes "
+            "de compartir el archivo exportado."
+        )
+
+    st.markdown("**Bitácora de esta sesión:**")
+    if eventos:
+        st.dataframe(
+            [
+                {
+                    "Hora (UTC)": e["ts"], "Documento": e["documento"],
+                    "Caracteres": e["caracteres"], "PII detectada": e["pii_detectada"],
+                    "Duración ms": e["duracion_total_ms"],
+                }
+                for e in eventos
+            ],
+            hide_index=True, use_container_width=True
+        )
+    else:
+        st.caption("Sin análisis en esta sesión todavía.")
+
+# -------------------------------------------------------------
+# TAB 5: CENTRO EDUCATIVO
+# -------------------------------------------------------------
+with tabs[4]:
     st.header("Centro Educativo de Privacidad y Cumplimiento")
 
     st.markdown("""
